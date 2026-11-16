@@ -4870,6 +4870,13 @@ let sharedWeekOffset = 0;
 let sharedMonthOffset = 0;
 let sharedViewMode = "week";
 
+/* Egen enhetskod i Medvind (LOCATION börjar med t.ex. "5671 (08) Vällingbygången"). */
+const EGEN_ENHETSKOD = "5671";
+function eventArPaEgetApotek(e) {
+  const m = /^\s*(\d{4})\b/.exec(e && e.location ? e.location : "");
+  return !m || m[1] === EGEN_ENHETSKOD;   // saknas kod → behåll (t.ex. frånvaroposter)
+}
+
 async function loadSharedSchedules(profilesOverride) {
   const profiles = profilesOverride || await fetchProfiles();
   const { data: rows, error } = await sb.from("scheman").select("*");
@@ -4878,7 +4885,10 @@ async function loadSharedSchedules(profilesOverride) {
     .map(row => {
       const profile = profiles.find(p => p.id === row.user_id);
       if (!profile) return null;
-      const events = parseVEvents(unfoldICS(row.ics_content)).sort((a, b) => a.start - b.start);
+      // Gemensamt schema ska bara visa pass på det egna apoteket — medarbetare
+      // som den dagen är placerade på ett annat apotek (annan enhetskod i
+      // Medvinds LOCATION) syns annars som om de jobbade här.
+      const events = parseVEvents(unfoldICS(row.ics_content)).filter(eventArPaEgetApotek).sort((a, b) => a.start - b.start);
       return { profile, events };
     })
     .filter(Boolean)
