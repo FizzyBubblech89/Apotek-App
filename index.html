@@ -5970,7 +5970,7 @@ function emptyReklamationDraft() {
     medarbetareSignum: (user && user.signum) || "",
     varunamn: "", varunummer: "", orsak: "",
     varaHosKund: "", ersattning: "", villHaAterkoppling: "",
-    kundNamn: "", kundKontakt: "", inkopsstalle: "", arendeNummer: "",
+    inkopsstalle: "", arendeNummer: "",
     lagersaldoKorrigeras: "", utfortDatumSignum: "", leverantor: "", begartKreditering: "",
     bildUrl: "", bildFile: null,
   };
@@ -6350,6 +6350,7 @@ async function openInkopMallarModal() {
       </div>
       <div class="field-group">
         <label class="field-label">Bild (valfritt)</label>
+      <div style="font-size:11px; color:#b3261e; font-weight:700; margin-bottom:6px;">Fota bara varan/förpackningen. Inga kvitton, receptetiketter, påsar eller förpackningar där kundens namn syns.</div>
         <input class="field-input" id="inkop-mall-bild" type="file" accept="image/*">
         <div style="font-size:11px; color:var(--muted); margin-top:4px;">Ta ett foto eller välj från bildbiblioteket — bra för att känna igen varan snabbt.</div>
       </div>
@@ -13427,6 +13428,41 @@ function deleteLosenord(id) {
   );
 }
 
+// ===== Kund-/patientdataskydd =====
+// Personnummer och mobilnummer får inte skrivas i appens fritextfält.
+function kundDataTraff(text) {
+  const t = String(text || "");
+  const pn = /(?<!\d)(?:19|20)?(\d{2})(\d{2})(\d{2})[-+ ]?\d{4}(?!\d)/g; let m;
+  while ((m = pn.exec(t))) { const mm = +m[2], dd = +m[3]; if (mm >= 1 && mm <= 12 && ((dd >= 1 && dd <= 31) || (dd >= 61 && dd <= 91))) return "ett personnummer"; }
+  if (/(?:\+46|0046|(?<!\d)0)\s?7[02369][\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)/.test(t)) return "ett telefonnummer";
+  return null;
+}
+function kundDataBannerHtml(text) {
+  return `<div style="background:#fdecea; border:1.5px solid #e8a39d; color:#8a1c14; border-radius:12px; padding:9px 12px; font-size:12px; font-weight:700; line-height:1.4; margin-bottom:12px;">🔒 ${text}</div>`;
+}
+(function installKundDataGuard() {
+  let bar = null;
+  const undantag = "[type=tel], [data-tillat-nr], #ny-telefonkontakt-body, #telefon-list, #profile-view, [id^='profile-'], [id^='losenord-'], [id^='telefon']";
+  document.addEventListener("input", (ev) => {
+    const el = ev.target;
+    if (!el || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type === "text"))) return;
+    if (el.matches(undantag) || el.closest(undantag)) return;
+    const traff = kundDataTraff(el.value);
+    if (traff) {
+      el.style.outline = "2px solid #b3261e";
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.style.cssText = "position:fixed; left:12px; right:12px; top:12px; z-index:99999; background:#b3261e; color:#fff; font-weight:700; font-size:13px; padding:10px 14px; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,.25); text-align:center;";
+        document.body.appendChild(bar);
+      }
+      bar.textContent = `Det här ser ut som ${traff}. Skriv aldrig kunduppgifter i appen.`;
+    } else {
+      el.style.outline = "";
+      if (bar) { bar.remove(); bar = null; }
+    }
+  }, true);
+})();
+
 async function showReklamation() {
   document.getElementById("view-home").style.display = "none";
   document.getElementById("view-reklamation").style.display = "block";
@@ -13523,6 +13559,7 @@ function renderReklamationFormFields() {
   const fieldsWrap = document.getElementById("reklamation-new-fields");
   if (!fieldsWrap) return;
   fieldsWrap.innerHTML = `
+    ${kundDataBannerHtml("Skriv aldrig kundens namn, personnummer, telefonnummer eller recept/ärendeuppgifter här. Kunduppgifter hanteras i AHL och reklameralakemedel.se. Här dokumenteras endast varan.")}
     <div class="field-group">
       <label class="field-label">Datum</label>
       <button type="button" class="field-input kassa-date-btn" onclick="openReklamationDatePicker()">${fmtSvFull(reklamationDraft.datum)}</button>
@@ -13553,15 +13590,7 @@ function renderReklamationFormFields() {
         <option value="ej_ersatt" ${reklamationDraft.ersattning === "ej_ersatt" ? "selected" : ""}>Ej ersatt</option>
       </select>
     </div>
-    ${reklamationYesNoField("Vill kund ha återkoppling?", "villHaAterkoppling", "Kund har rätt att begära detta för läkemedel")}
-    <div class="field-group">
-      <label class="field-label">Kundens namn</label>
-      <input class="field-input" type="text" value="${reklamationDraft.kundNamn}" oninput="reklamationDraft.kundNamn = this.value">
-    </div>
-    <div class="field-group">
-      <label class="field-label">Kunds kontaktuppgifter</label>
-      <input class="field-input" type="text" value="${reklamationDraft.kundKontakt}" oninput="reklamationDraft.kundKontakt = this.value">
-    </div>
+    ${reklamationYesNoField("Vill kund ha återkoppling?", "villHaAterkoppling", "Endast ja/nej. Kundens kontaktuppgifter skrivs inte in här")}
     <div class="field-group">
       <label class="field-label">Vart är varan inköpt?</label>
       <input class="field-input" type="text" value="${reklamationDraft.inkopsstalle}" oninput="reklamationDraft.inkopsstalle = this.value">
@@ -13622,6 +13651,8 @@ async function submitReklamation() {
   const errorBox = document.getElementById("reklamation-form-error");
   if (!d.varunamn.trim()) { errorBox.textContent = "Fyll i varunamn."; return; }
   if (!d.orsak.trim()) { errorBox.textContent = "Fyll i orsak till reklamationen."; return; }
+  const kundTraff = kundDataTraff([d.varunamn, d.orsak, d.inkopsstalle, d.arendeNummer, d.utfortDatumSignum, d.leverantor, d.medarbetareSignum].join(" \n "));
+  if (kundTraff) { errorBox.textContent = `Texten verkar innehålla ${kundTraff}. Ta bort kunduppgifter innan du sparar.`; return; }
   const user = getCurrentUser();
 
   let bildUrl = "";
@@ -13642,7 +13673,7 @@ async function submitReklamation() {
   const { error } = await sb.from("reklamationer").insert({
     datum: d.datum, medarbetare_signum: d.medarbetareSignum, varunamn: d.varunamn.trim(), varunummer: d.varunummer,
     orsak: d.orsak.trim(), vara_hos_kund: d.varaHosKund, ersattning: d.ersattning, vill_ha_aterkoppling: d.villHaAterkoppling,
-    kund_namn: d.kundNamn, kund_kontakt: d.kundKontakt, inkopsstalle: d.inkopsstalle, arende_nummer: d.arendeNummer,
+    inkopsstalle: d.inkopsstalle, arende_nummer: d.arendeNummer,
     lagersaldo_korrigeras: d.lagersaldoKorrigeras, utfort_datum_signum: d.utfortDatumSignum, leverantor: d.leverantor,
     begart_kreditering: d.begartKreditering, bild_url: bildUrl, created_by: user.id,
   });
@@ -13703,8 +13734,6 @@ async function openReklamationDetail(id) {
       ${reklamationDetailField("Har varan varit ute hos kund? (ja/nej)", "rekl-vara-hos-kund", r.vara_hos_kund, editable)}
       ${reklamationDetailField("Hur har varan blivit ersatt?", "rekl-ersattning", r.ersattning, editable)}
       ${reklamationDetailField("Vill kund ha återkoppling? (ja/nej)", "rekl-vill-atrekoppling", r.vill_ha_aterkoppling, editable)}
-      ${reklamationDetailField("Kundens namn", "rekl-kund-namn", r.kund_namn, editable)}
-      ${reklamationDetailField("Kunds kontaktuppgifter", "rekl-kund-kontakt", r.kund_kontakt, editable)}
       ${reklamationDetailField("Vart är varan inköpt?", "rekl-inkopsstalle", r.inkopsstalle, editable)}
       ${reklamationDetailField("Ärende-/referensnummer", "rekl-arende", r.arende_nummer, editable)}
       ${reklamationDetailField("Ska lagersaldo korrigeras? (ja/nej)", "rekl-lagersaldo", r.lagersaldo_korrigeras, editable)}
@@ -13780,11 +13809,13 @@ async function saveReklamationDetail(id) {
     bildUrl = publicUrlData.publicUrl;
   }
 
+  const kundTraffEdit = kundDataTraff(["rekl-varunamn","rekl-orsak","rekl-inkopsstalle","rekl-arende","rekl-vad-hander","rekl-aterkoppling","rekl-utfort","rekl-leverantor","rekl-medarbetare"].map(val).join(" \n "));
+  if (kundTraffEdit) { alert(`Texten verkar innehålla ${kundTraffEdit}. Ta bort kunduppgifter innan du sparar.`); return; }
   const patch = {
     datum: val("rekl-datum"), medarbetare_signum: val("rekl-medarbetare"), varunamn: val("rekl-varunamn"),
     varunummer: val("rekl-varunummer"), orsak: val("rekl-orsak"), vara_hos_kund: val("rekl-vara-hos-kund"),
     ersattning: val("rekl-ersattning"), vill_ha_aterkoppling: val("rekl-vill-atrekoppling"),
-    kund_namn: val("rekl-kund-namn"), kund_kontakt: val("rekl-kund-kontakt"), inkopsstalle: val("rekl-inkopsstalle"),
+    inkopsstalle: val("rekl-inkopsstalle"),
     arende_nummer: val("rekl-arende"), lagersaldo_korrigeras: val("rekl-lagersaldo"), utfort_datum_signum: val("rekl-utfort"),
     leverantor: val("rekl-leverantor"), begart_kreditering: val("rekl-kreditering"),
     vad_hander_vidare: val("rekl-vad-hander"), vara_inskickad: val("rekl-inskickad"),
@@ -13835,7 +13866,6 @@ function exportReklamationPdf(id) {
     ["Varunamn", r.varunamn], ["Varunummer/Varuid", r.varunummer],
     ["Orsak", r.orsak], ["Varan hos kund", r.vara_hos_kund],
     ["Ersättning", r.ersattning], ["Vill ha återkoppling", r.vill_ha_aterkoppling],
-    ["Kundens namn", r.kund_namn], ["Kunds kontaktuppgifter", r.kund_kontakt],
     ["Inköpsställe", r.inkopsstalle], ["Ärende-/referensnummer", r.arende_nummer],
     ["Lagersaldo korrigeras", r.lagersaldo_korrigeras], ["Utfört datum/signum", r.utfort_datum_signum],
     ["Leverantör", r.leverantor], ["Begärt kreditering", r.begart_kreditering],
